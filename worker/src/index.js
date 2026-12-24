@@ -10,8 +10,8 @@
 
 // Tried in order; model catalogs retire ids, so keep fallbacks.
 const WORKERS_AI_MODELS = [
-  "@cf/zai-org/glm-4.7-flash",
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/zai-org/glm-4.7-flash",
   "@cf/meta/llama-3.1-8b-instruct-fast",
 ];
 const WORKERS_AI_MODEL = WORKERS_AI_MODELS[0];
@@ -92,7 +92,11 @@ async function runWorkersAIModel(env, payload, model) {
     max_tokens: payload.max_tokens || 1024,
     temperature: payload.temperature ?? 0.7,
   });
-  const content = typeof result === "string" ? result : result.response || "";
+  const content =
+    typeof result === "string"
+      ? result
+      : result.response || result.choices?.[0]?.message?.content || "";
+  if (!content) throw new Error(`empty response from ${model}`);
   return {
     id: `chatcmpl-${crypto.randomUUID()}`,
     object: "chat.completion",
