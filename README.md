@@ -77,7 +77,7 @@ itself is malformed and retrying elsewhere would not help.
 ## Endpoints
 
 - `POST /v1/chat/completions` — OpenAI-compatible chat completions
-  (streaming is not proxied yet)
+  (streaming supported, with fallback before the first byte)
 - `GET /v1/models` — models in the current chain
 - `GET /health` — status and active provider chain
 
@@ -89,11 +89,30 @@ python3 -m unittest discover -s tests -v
 
 ## Roadmap
 
-- [ ] Streaming (SSE) passthrough
+- [x] Streaming (SSE) passthrough
 - [ ] Per-provider quota tracking and smart ordering
-- [ ] Docker image and one-click Cloudflare Workers deployment
+- [x] Cloudflare Workers deployment (API + tools web page)
+- [ ] Docker image
 - [ ] More built-in free providers
 
 ## License
 
 [MIT](LICENSE)
+
+## Cloudflare Workers deployment
+
+The `worker/` directory contains a Cloudflare Worker edition: the same
+OpenAI-compatible API backed by Workers AI's free daily allowance (with
+fallback to any external providers whose keys you set as Worker secrets),
+plus a small AI tools web page at `/`.
+
+```bash
+cd worker
+npm install
+npx wrangler login
+npm run deploy
+# optional external providers:
+npx wrangler secret put MEGASEEK_API_KEY
+npx wrangler secret put GROQ_API_KEY
+npx wrangler secret put OPENROUTER_API_KEY
+```

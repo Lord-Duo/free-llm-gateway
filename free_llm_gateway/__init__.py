@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Optional
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 @dataclass
@@ -113,25 +113,32 @@ class ProviderError(Exception):
         self.body = body
 
 
-def call_provider(
-    provider: Provider, payload: dict[str, Any], timeout: float = 60.0
-) -> dict[str, Any]:
-    """Send one chat-completion request to a provider."""
+def _provider_request(
+    provider: Provider, payload: dict[str, Any], stream: bool
+) -> urllib.request.Request:
     body = dict(payload)
     if provider.model:
         body["model"] = provider.model
-    body.pop("stream", None)  # streaming is not proxied in v0.1
-
+    if stream:
+        body["stream"] = True
+    else:
+        body.pop("stream", None)
     headers = {"Content-Type": "application/json", **provider.extra_headers}
     if provider.api_key:
         headers["Authorization"] = f"Bearer {provider.api_key}"
-
-    request = urllib.request.Request(
+    return urllib.request.Request(
         provider.chat_completions_url(),
         data=json.dumps(body).encode("utf-8"),
         headers=headers,
         method="POST",
     )
+
+
+def call_provider(
+    provider: Provider, payload: dict[str, Any], timeout: float = 60.0
+) -> dict[str, Any]:
+    """Send one chat-completion request to a provider."""
+    request = _provider_request(provider, payload, stream=False)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
@@ -141,6 +148,42 @@ def call_provider(
         ) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise ProviderError(provider.name, 0, str(exc)) from exc
+
+
+def open_provider_stream(
+    provider: Provider, payload: dict[str, Any], timeout: float = 60.0
+):
+    """Open a streaming chat-completion; caller reads SSE lines and closes."""
+    request = _provider_request(provider, payload, stream=True)
+    try:
+        return urllib.request.urlopen(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        raise ProviderError(
+            provider.name, exc.code, exc.read().decode("utf-8", "replace")
+        ) from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ProviderError(provider.name, 0, str(exc)) from exc
+
+
+def chat_completion_stream(
+    providers: list[Provider], payload: dict[str, Any], timeout: float = 60.0
+):
+    """Open a stream on the first provider that accepts; return (response, name).
+
+    Fallback happens before any bytes are sent to the client, so a
+    rate-limited provider never produces a half-written stream.
+    """
+    if not providers:
+        raise ProviderError("gateway", 503, "no providers configured")
+    errors: list[ProviderError] = []
+    for provider in providers:
+        try:
+            return open_provider_stream(provider, payload, timeout=timeout), provider.name
+        except ProviderError as exc:
+            errors.append(exc)
+            if exc.status not in FALLBACK_STATUSES:
+                raise
+    raise errors[-1]
 
 
 # Statuses worth falling through to the next provider for: rate limits,
@@ -222,6 +265,39 @@ def make_handler(providers: list[Provider], gateway_key: str = ""):
                 payload = json.loads(self.rfile.read(length).decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 self._send_json(400, {"error": {"message": "invalid JSON body"}})
+                return
+            if payload.get("stream"):
+                try:
+                    upstream, provider_name = chat_completion_stream(providers, payload)
+                except ProviderError as exc:
+                    status = exc.status if 400 <= exc.status < 600 else 502
+                    self._send_json(
+                        status,
+                        {"error": {"message": str(exc), "provider": exc.provider}},
+                    )
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Gateway-Provider", provider_name)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                try:
+                    for line in upstream:
+                        if not line:
+                            continue
+                        chunk = line if line.endswith(b"\n") else line + b"\n"
+                        self.wfile.write(b"%x\r\n%s\r\n" % (len(chunk), chunk))
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    upstream.close()
+                    try:
+                        self.wfile.write(b"0\r\n\r\n")
+                        self.wfile.flush()
+                    except OSError:
+                        pass
                 return
             try:
                 result, provider_name = chat_completion(providers, payload)

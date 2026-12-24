@@ -107,3 +107,20 @@ class CallProviderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StreamTest(unittest.TestCase):
+    def test_stream_falls_back_before_first_byte(self):
+        from free_llm_gateway import chat_completion_stream
+
+        a = Provider("a", "https://a.example/v1")
+        b = Provider("b", "https://b.example/v1")
+
+        def fake_open(provider, payload, timeout=60.0):
+            if provider.name == "a":
+                raise ProviderError("a", 429, "rate limited")
+            return object()
+
+        with mock.patch("free_llm_gateway.open_provider_stream", side_effect=fake_open):
+            _resp, name = chat_completion_stream([a, b], {"messages": []})
+        self.assertEqual(name, "b")
