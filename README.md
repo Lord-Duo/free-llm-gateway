@@ -24,6 +24,12 @@ one API shape, and a fallback chain across all of them:
 > never send secrets or customer data to a provider you do not trust —
 > free endpoints may log requests.
 
+## Live demo
+
+**小鱼 AI 工具箱** (free copywriting tools powered by this gateway): https://lordxduo.dpdns.org
+
+OpenAI-compatible API: `POST https://lordxduo.dpdns.org/v1/chat/completions`
+
 ## Quick start
 
 ```bash
