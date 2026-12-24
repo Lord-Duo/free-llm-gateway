@@ -8,7 +8,13 @@
 //   * a small AI tools web page at / (copywriting helpers) that calls the
 //     same API, so the deployment is useful the moment it is live.
 
-const WORKERS_AI_MODEL = "@cf/meta/llama-3.1-8b-instruct";
+// Tried in order; model catalogs retire ids, so keep fallbacks.
+const WORKERS_AI_MODELS = [
+  "@cf/zai-org/glm-4.7-flash",
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/meta/llama-3.1-8b-instruct-fast",
+];
+const WORKERS_AI_MODEL = WORKERS_AI_MODELS[0];
 
 const EXTERNAL_PROVIDERS = [
   {
@@ -69,7 +75,19 @@ async function callExternal(provider, env, payload) {
 }
 
 async function callWorkersAI(env, payload) {
-  const result = await env.AI.run(WORKERS_AI_MODEL, {
+  let lastError = null;
+  for (const model of WORKERS_AI_MODELS) {
+    try {
+      return await runWorkersAIModel(env, payload, model);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
+async function runWorkersAIModel(env, payload, model) {
+  const result = await env.AI.run(model, {
     messages: payload.messages,
     max_tokens: payload.max_tokens || 1024,
     temperature: payload.temperature ?? 0.7,
@@ -79,7 +97,7 @@ async function callWorkersAI(env, payload) {
     id: `chatcmpl-${crypto.randomUUID()}`,
     object: "chat.completion",
     created: Math.floor(Date.now() / 1000),
-    model: WORKERS_AI_MODEL,
+    model,
     choices: [
       {
         index: 0,
